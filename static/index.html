@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Indian multibagger research scanner</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <header>
+    <p class="eyebrow">Research tool for Amol V</p>
+    <h1>Indian multibagger research scanner</h1>
+    <p class="disclaimer" id="disclaimer">Research tool only. Not investment advice. A pass is not a buy call, and a backtest does not predict future multibaggers.</p>
+    <p class="coverage" id="coverage"></p>
+  </header>
+
+  <nav>
+    <button type="button" class="tab active" data-tab="scanner">Scanner</button>
+    <button type="button" class="tab" data-tab="backtest">Backtest</button>
+  </nav>
+
+  <section id="scanner" class="panel">
+    <form id="scan-form" class="controls">
+      <label>Universe
+        <select name="universe">
+          <option value="nifty500" selected>Nifty 500</option>
+          <option value="nifty50">Nifty 50</option>
+        </select>
+      </label>
+      <label>As of
+        <input type="date" name="as_of">
+      </label>
+      <label class="check">
+        <input type="checkbox" name="require_price">
+        Require 3-year price ahead of the Nifty
+      </label>
+      <button type="submit">Run scan</button>
+    </form>
+    <p class="hint">Leave the date blank to use today. The first run downloads public pages and can take several minutes. Later runs use the local cache.</p>
+    <div id="scan-status" class="status">No scan yet. Run a scan to see pass and fail reasons.</div>
+    <div id="scan-summary" class="summary" hidden></div>
+    <div class="toolbar" id="scan-toolbar" hidden>
+      <label>Show
+        <select id="scan-filter">
+          <option value="all">All stocks</option>
+          <option value="pass">Passed</option>
+          <option value="fail">Failed</option>
+        </select>
+      </label>
+      <label>Find
+        <input type="search" id="scan-search" placeholder="Symbol or name">
+      </label>
+    </div>
+    <div id="scan-table"></div>
+  </section>
+
+  <section id="backtest" class="panel" hidden>
+    <form id="bt-form" class="controls">
+      <label>Universe
+        <select name="universe">
+          <option value="nifty50" selected>Nifty 50</option>
+          <option value="nifty500">Nifty 500</option>
+        </select>
+      </label>
+      <label>As of
+        <input type="date" name="as_of" value="2024-12-02" required>
+      </label>
+      <label>Hold
+        <select name="hold_years">
+          <option value="1" selected>1 year</option>
+          <option value="3">3 years</option>
+          <option value="5">5 years</option>
+        </select>
+      </label>
+      <label class="check">
+        <input type="checkbox" name="require_price">
+        Require 3-year price ahead of the Nifty
+      </label>
+      <button type="submit">Run backtest</button>
+    </form>
+    <p class="hint">The backtest applies the same rules using only figures that would have been public by the as-of date, then shows the price change after that date.</p>
+    <div id="bt-status" class="status">No backtest yet.</div>
+    <div id="bt-limits" class="limits" hidden></div>
+    <div id="bt-summary" class="summary" hidden></div>
+    <div id="bt-table"></div>
+  </section>
+
+  <aside id="detail" class="detail" hidden>
+    <div class="detail-card">
+      <button type="button" id="detail-close" class="close">Close</button>
+      <div id="detail-body"></div>
+    </div>
+  </aside>
+
+  <section class="rules">
+    <h2>Rules used</h2>
+    <ul id="rules"></ul>
+  </section>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>
