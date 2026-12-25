@@ -27,7 +27,12 @@ The first Nifty 500 scan downloads public pages and can take several minutes. La
 
 ## Data coverage
 
-- Universe: current Nifty 500 from the NSE index list, or Nifty 50. This is not every NSE stock.
+- Universe: current Nifty 500 from the NSE index list, Nifty 50, or recent NSE listings. Recent listings are EQ rows from the NSE equity master `EQUITY_L.csv`, defaulting to an NSE listing date in the last 5 years. SME rows are left out. This is not every NSE stock.
+- The date on a recent listing is the NSE listing date. It can be later than a BSE listing. The listing file does not say whether a row is an IPO, a migration, or a relisting.
+- A figure from a period that ended before the NSE listing date is not treated as public before that listing date. Price since the first available close on or after that date is shown as context only. It does not pass or fail a stock.
+- Issue price stays missing unless a filing or prospectus supplied it. This build does not store issue prices.
+- A recent listing with fewer than four public annual profit years stays on the watch list. Its earnings check is missing. It is not treated as a pass.
+- The recent-listing backtest uses today's NSE listing file, so names that later delisted are missing. That survivorship limit is shown with the result.
 - Fundamentals: public Screener company pages (`screener.in`). Consolidated and standalone pages are both read. The page whose latest annual profit year is newer is used, because some consolidated pages stop years ago. Bank NPA is taken from the standalone page when that page has a newer NPA reading than the chosen page.
 - Prices and the Nifty 50: Yahoo Finance daily closes, adjusted where Yahoo provides an adjusted close. If the NSE Yahoo symbol is missing, the BSE Yahoo symbol is tried and named in the price source.
 - Annual figures are treated as public 75 days after the fiscal year end. Quarterly NPA and shareholding are treated as public 45 days after the period end.
