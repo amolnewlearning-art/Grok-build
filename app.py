@@ -2,15 +2,21 @@
 
 from __future__ import annotations
 
+import secrets
 import threading
 from datetime import date
 from typing import Any
 
 from flask import Flask, jsonify, request, send_from_directory
+from flask_wtf.csrf import CSRFError, CSRFProtect, generate_csrf
 
 from multibagger.engine import parse_as_of, run_backtest, run_scan
 
 app = Flask(__name__, static_folder="static", static_url_path="/static")
+app.config["SECRET_KEY"] = secrets.token_hex(32)
+app.config["WTF_CSRF_ENABLED"] = True
+app.config["WTF_CSRF_TIME_LIMIT"] = None
+csrf = CSRFProtect(app)
 
 STATE: dict[str, Any] = {
     "scan": {"status": "idle", "progress": None, "result": None, "error": None},
@@ -34,6 +40,16 @@ def _progress(kind: str):
 @app.get("/")
 def index():
     return send_from_directory("static", "index.html")
+
+
+@app.errorhandler(CSRFError)
+def csrf_error(_error):
+    return jsonify({"error": "The request was rejected because the security token was missing or stale. Reload the page and try again."}), 400
+
+
+@app.get("/api/csrf")
+def csrf_token():
+    return jsonify({"token": generate_csrf()})
 
 
 @app.get("/api/meta")

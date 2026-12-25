@@ -18,6 +18,30 @@ function showStatus(id, text) {
   document.getElementById(id).textContent = text;
 }
 
+let csrfToken = null;
+
+async function csrfHeader() {
+  if (!csrfToken) {
+    const res = await fetch("/api/csrf");
+    const data = await res.json();
+    csrfToken = data.token;
+  }
+  return csrfToken;
+}
+
+async function postJson(url, body) {
+  const token = await csrfHeader();
+  const res = await fetch(url, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-CSRFToken": token },
+    body: JSON.stringify(body),
+  });
+  if (res.status === 400) {
+    csrfToken = null;
+  }
+  return res;
+}
+
 async function poll(kind, statusId) {
   while (true) {
     const res = await fetch("/api/status/" + kind);
@@ -185,14 +209,10 @@ document.getElementById("scan-form").addEventListener("submit", async (event) =>
   event.preventDefault();
   const form = new FormData(event.target);
   showStatus("scan-status", "Starting scan…");
-  const res = await fetch("/api/scan", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      universe: form.get("universe"),
-      as_of: form.get("as_of") || null,
-      require_price: form.get("require_price") === "on",
-    }),
+  const res = await postJson("/api/scan", {
+    universe: form.get("universe"),
+    as_of: form.get("as_of") || null,
+    require_price: form.get("require_price") === "on",
   });
   if (!res.ok) {
     const err = await res.json();
@@ -216,15 +236,11 @@ document.getElementById("bt-form").addEventListener("submit", async (event) => {
   event.preventDefault();
   const form = new FormData(event.target);
   showStatus("bt-status", "Starting backtest…");
-  const res = await fetch("/api/backtest", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      universe: form.get("universe"),
-      as_of: form.get("as_of"),
-      hold_years: Number(form.get("hold_years")),
-      require_price: form.get("require_price") === "on",
-    }),
+  const res = await postJson("/api/backtest", {
+    universe: form.get("universe"),
+    as_of: form.get("as_of"),
+    hold_years: Number(form.get("hold_years")),
+    require_price: form.get("require_price") === "on",
   });
   if (!res.ok) {
     const err = await res.json();
@@ -247,8 +263,14 @@ document.getElementById("detail").addEventListener("click", (event) => {
   if (event.target.id === "detail") document.getElementById("detail").hidden = true;
 });
 
-fetch("/api/meta").then((r) => r.json()).then((meta) => {
-  document.getElementById("disclaimer").textContent = meta.disclaimer;
-  document.getElementById("coverage").textContent = meta.coverage;
-  document.getElementById("rules").innerHTML = meta.rules.map((rule) => `<li>${esc(rule)}</li>`).join("");
-});
+fetch("/api/meta")
+  .then((r) => r.json())
+  .then((meta) => {
+    document.getElementById("disclaimer").textContent = meta.disclaimer;
+    document.getElementById("coverage").textContent = meta.coverage;
+    document.getElementById("rules").innerHTML = meta.rules.map((rule) => `<li>${esc(rule)}</li>`).join("");
+  })
+  .catch(() => {
+    document.getElementById("disclaimer").textContent =
+      "Research tool only. Not investment advice. The page could not load the rest of the note.";
+  });

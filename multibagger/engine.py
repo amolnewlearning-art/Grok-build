@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import statistics
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 from typing import Any, Callable
 
 from multibagger.fetch import fetch_company, fetch_prices, load_universe
@@ -54,7 +54,7 @@ def run_scan(
         "universe": universe_name,
         "as_of": as_of.isoformat(),
         "require_price": require_price,
-        "generated_at": datetime.utcnow().isoformat() + "Z",
+        "generated_at": datetime.now(timezone.utc).isoformat(),
         "coverage": coverage_note(universe_name, len(universe)),
         "counts": {
             "scanned": len(rows),
@@ -139,7 +139,7 @@ def run_backtest(
         "as_of": as_of.isoformat(),
         "hold_years": hold_years,
         "require_price": require_price,
-        "generated_at": datetime.utcnow().isoformat() + "Z",
+        "generated_at": datetime.now(timezone.utc).isoformat(),
         "coverage": scan["coverage"],
         "limits": [
             "Survivorship: the universe is today's index list. Companies that left the index, delisted, or failed are missing, so the past result is biased toward names that survived.",
