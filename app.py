@@ -71,9 +71,17 @@ def meta():
             ],
             "coverage": (
                 "Default universe is the current Nifty 500, not every NSE listing. "
+                "Recent NSE listings uses the NSE equity master and keeps names outside the Nifty 500. "
                 "Fundamentals: public Screener pages. Prices: Yahoo Finance. "
                 "Nifty 50 is available as a smaller, faster universe."
             ),
+            "listing_rules": [
+                "Recent listings are EQ rows from the NSE equity master. SME rows are left out.",
+                "The date shown is the NSE listing date. It can be later than a BSE listing.",
+                "A figure from a period that ended before the NSE listing date is not treated as public before that listing date.",
+                "Price since the NSE listing date is context only. It does not pass or fail a stock.",
+                "Issue price stays missing unless a filing or prospectus supplied it.",
+            ],
         }
     )
 
@@ -155,15 +163,18 @@ def scan():
     require_price = bool(body.get("require_price"))
     try:
         as_of = parse_as_of(body.get("as_of"))
-    except ValueError:
-        return jsonify({"error": "as_of must be YYYY-MM-DD"}), 400
-    if universe not in {"nifty50", "nifty500"}:
-        return jsonify({"error": "universe must be nifty50 or nifty500"}), 400
+        listing_years = int(body.get("listing_years") or 5)
+    except (ValueError, TypeError):
+        return jsonify({"error": "as_of must be YYYY-MM-DD and listing_years must be 1, 3, or 5"}), 400
+    if universe not in {"nifty50", "nifty500", "recent"}:
+        return jsonify({"error": "universe must be nifty50, nifty500, or recent"}), 400
+    if listing_years not in {1, 3, 5}:
+        return jsonify({"error": "listing_years must be 1, 3, or 5"}), 400
     if as_of > date.today():
         return jsonify({"error": "as_of cannot be in the future"}), 400
 
     def target():
-        return run_scan(universe, as_of, require_price, _progress("scan"))
+        return run_scan(universe, as_of, require_price, _progress("scan"), listing_years=listing_years)
 
     return _start("scan", target)
 
@@ -176,17 +187,22 @@ def backtest():
     try:
         as_of = parse_as_of(body.get("as_of") or "2024-12-02")
         hold_years = int(body.get("hold_years") or 1)
+        listing_years = int(body.get("listing_years") or 5)
     except (ValueError, TypeError):
-        return jsonify({"error": "Check as_of and hold_years"}), 400
-    if universe not in {"nifty50", "nifty500"}:
-        return jsonify({"error": "universe must be nifty50 or nifty500"}), 400
+        return jsonify({"error": "Check as_of, hold_years, and listing_years"}), 400
+    if universe not in {"nifty50", "nifty500", "recent"}:
+        return jsonify({"error": "universe must be nifty50, nifty500, or recent"}), 400
+    if listing_years not in {1, 3, 5}:
+        return jsonify({"error": "listing_years must be 1, 3, or 5"}), 400
     if hold_years not in {1, 3, 5}:
         return jsonify({"error": "hold_years must be 1, 3, or 5"}), 400
     if as_of > date.today():
         return jsonify({"error": "as_of cannot be in the future"}), 400
 
     def target():
-        return run_backtest(universe, as_of, hold_years, require_price, _progress("backtest"))
+        return run_backtest(
+            universe, as_of, hold_years, require_price, _progress("backtest"), listing_years=listing_years
+        )
 
     return _start("backtest", target)
 
