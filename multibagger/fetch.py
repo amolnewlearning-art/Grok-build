@@ -5,6 +5,7 @@ from __future__ import annotations
 import csv
 import io
 import json
+import threading
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -31,8 +32,17 @@ HEADERS = {
 NIFTY500_URL = "https://archives.nseindia.com/content/indices/ind_nifty500list.csv"
 NIFTY50_URL = "https://archives.nseindia.com/content/indices/ind_nifty50list.csv"
 
-SESSION = requests.Session()
-SESSION.headers.update(HEADERS)
+_LOCAL = threading.local()
+
+
+def _session() -> requests.Session:
+    """One session per thread. Scan and backtest can run at the same time."""
+    session = getattr(_LOCAL, "session", None)
+    if session is None:
+        session = requests.Session()
+        session.headers.update(HEADERS)
+        _LOCAL.session = session
+    return session
 
 
 def _ensure_dirs() -> None:
@@ -44,7 +54,7 @@ def _get(url: str, timeout: int = 30, retries: int = 4) -> requests.Response:
     last_error: Exception | None = None
     for attempt in range(retries):
         try:
-            response = SESSION.get(url, timeout=timeout)
+            response = _session().get(url, timeout=timeout)
             if response.status_code in {429, 500, 502, 503, 504}:
                 time.sleep(1.5 * (attempt + 1))
                 continue
@@ -85,7 +95,7 @@ def load_universe(name: str) -> list[dict[str, str]]:
                     "series": (row.get("Series") or "").strip(),
                 }
             )
-        cache_path.write_text(json.dumps({"fetched_at": _now(), "rows": cleaned}, indent=2))
+        _write_json(cache_path, {"fetched_at": _now(), "rows": cleaned})
         return cleaned
     except Exception:
         if cache_path.exists():
@@ -96,6 +106,12 @@ def load_universe(name: str) -> list[dict[str, str]]:
 
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
+
+
+def _write_json(path: Path, payload: dict[str, Any]) -> None:
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    tmp.write_text(json.dumps(payload))
+    tmp.replace(path)
 
 
 def _company_path(symbol: str) -> Path:
@@ -140,7 +156,7 @@ def fetch_company(symbol: str, max_age_hours: float = 24 * 14) -> dict[str, Any]
     time.sleep(0.2)
     if consolidated is None and standalone is None:
         record["error"] = "Screener page was not available"
-        path.write_text(json.dumps(record))
+        _write_json(path, record)
         return record
 
     parsed_cons = parse_company_page(consolidated[0], "consolidated") if consolidated else None
@@ -167,7 +183,7 @@ def fetch_company(symbol: str, max_age_hours: float = 24 * 14) -> dict[str, Any]
     record["ok"] = True
     record["parser_version"] = 2
     record["npa_basis"] = parsed.get("npa_basis") or parsed.get("basis")
-    path.write_text(json.dumps(record))
+    _write_json(path, record)
     return record
 
 
@@ -269,7 +285,7 @@ def fetch_prices(yahoo_symbol: str, max_age_hours: float = 24) -> dict[str, Any]
             errors.append(f"{candidate}: {exc}")
     if not record["ok"]:
         record["error"] = "; ".join(errors)
-    path.write_text(json.dumps(record))
+    _write_json(path, record)
     time.sleep(0.12)
     return record
 

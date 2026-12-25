@@ -22,6 +22,11 @@ CRAR_MIN = 12.0
 # so a March year is treated as known only from mid-June.
 ANNUAL_LAG_DAYS = 75
 QUARTER_LAG_DAYS = 45
+# A full annual step is about one year. Allow a shorter or longer year when a
+# company changes its year end (about 9 to 16 months). A gap past that is a
+# missing year, not a year of growth.
+ANNUAL_GAP_MIN_DAYS = 270
+ANNUAL_GAP_MAX_DAYS = 500
 
 
 def parse_iso(value: str) -> date:
@@ -45,6 +50,42 @@ def known_series(
     return items
 
 
+def _gap_days(earlier: str, later: str) -> int:
+    return (parse_iso(later) - parse_iso(earlier)).days
+
+
+def is_annual_step(earlier: str, later: str) -> bool:
+    gap = _gap_days(earlier, later)
+    return ANNUAL_GAP_MIN_DAYS <= gap <= ANNUAL_GAP_MAX_DAYS
+
+
+def latest_annual_chain(
+    items: list[tuple[str, float]],
+) -> tuple[list[tuple[str, float]], list[str]]:
+    """Latest run of consecutive annual figures, ending at the latest full year.
+
+    A trailing stub shorter than an annual step is left out. A longer gap
+    stops the chain, so missing years are not treated as one year of growth.
+    """
+    notes: list[str] = []
+    usable = list(items)
+    while len(usable) >= 2 and _gap_days(usable[-2][0], usable[-1][0]) < ANNUAL_GAP_MIN_DAYS:
+        gap = _gap_days(usable[-2][0], usable[-1][0])
+        notes.append(
+            f"{usable[-1][0]} is {gap} days after {usable[-2][0]}, so it was not treated as a full annual year."
+        )
+        usable.pop()
+    if not usable:
+        return [], notes
+    chain = [usable[-1]]
+    for prev in reversed(usable[:-1]):
+        if is_annual_step(prev[0], chain[0][0]):
+            chain.insert(0, prev)
+        else:
+            break
+    return chain, notes
+
+
 def _equity_series(company: dict[str, Any]) -> dict[str, float | None]:
     capital = company.get("equity_capital") or {}
     reserves = company.get("reserves") or {}
@@ -66,27 +107,31 @@ def computed_roe_series(company: dict[str, Any]) -> dict[str, float | None]:
     equity = _equity_series(company)
     dates = sorted(set(profits) & set(equity))
     out: dict[str, float | None] = {}
-    prev_equity = None
-    prev_date = None
     for key in sorted(equity):
         eq = equity.get(key)
         profit = profits.get(key)
         if profit is None or eq is None:
             out[key] = None
+            continue
+        # Average with the prior year only. A missing year is not filled by
+        # averaging across the gap; ending equity is used for that year.
+        prior = _prior_year_equity(equity, key)
+        base = eq if prior is None else (eq + prior) / 2.0
+        if base == 0:
+            out[key] = None
         else:
-            base = eq
-            if prev_equity is not None and prev_date is not None:
-                # Use average only when the prior balance-sheet date is the previous year-end in the series.
-                base = (eq + prev_equity) / 2.0
-            if base == 0:
-                out[key] = None
-            else:
-                out[key] = (profit / base) * 100.0
-        if eq is not None:
-            prev_equity = eq
-            prev_date = key
-    # Keep only dates that also have profit, but the loop already requires profit.
+            out[key] = (profit / base) * 100.0
     return {k: out.get(k) for k in dates}
+
+
+def _prior_year_equity(equity: dict[str, float | None], key: str) -> float | None:
+    earlier = [item for item in equity if item < key and equity.get(item) is not None]
+    if not earlier:
+        return None
+    prev = max(earlier)
+    if not is_annual_step(prev, key):
+        return None
+    return equity[prev]
 
 
 def latest_known(series_items: list[tuple[str, float]]) -> tuple[str, float] | None:
@@ -170,17 +215,24 @@ def evaluate(
 
 def _earnings_check(profits: list[tuple[str, float]]) -> dict[str, Any]:
     need = GROWTH_YEARS + 1
-    if len(profits) < need:
+    chain, notes = latest_annual_chain(profits)
+    note = (" " + " ".join(notes)) if notes else ""
+    if len(chain) < need:
         return _check(
             "Earnings growth",
             "missing",
-            f"Need {need} annual net-profit figures known by the as-of date to measure {GROWTH_YEARS} years of growth. Found {len(profits)}. Not guessed.",
-            {"years_found": len(profits), "profits": profits},
+            (
+                f"Need {need} consecutive annual net-profit figures known by the as-of date "
+                f"to measure {GROWTH_YEARS} years of growth. Found {len(chain)} in the latest consecutive run. "
+                f"Missing years were not treated as one year of growth. Not guessed.{note}"
+            ),
+            {"years_found": len(chain), "profits": chain, "notes": notes},
         )
-    window = profits[-need:]
+    window = chain[-need:]
     start_date, start_profit = window[0]
     end_date, end_profit = window[-1]
-    growth = cagr(start_profit, end_profit, GROWTH_YEARS)
+    span_years = _gap_days(start_date, end_date) / 365.25
+    growth = cagr(start_profit, end_profit, span_years)
     yoy = []
     ups = 0
     for i in range(1, len(window)):
@@ -214,8 +266,8 @@ def _earnings_check(profits: list[tuple[str, float]]) -> dict[str, Any]:
             "Earnings growth",
             "fail",
             (
-                f"3-year profit CAGR cannot be computed because starting or ending profit is not positive. "
-                f"{start_date}: {num(start_profit)} Cr; {end_date}: {num(end_profit)} Cr."
+                f"Profit CAGR cannot be computed because starting or ending profit is not positive. "
+                f"{start_date}: {num(start_profit)} Cr; {end_date}: {num(end_profit)} Cr.{note}"
             ),
             numbers,
         )
@@ -225,21 +277,24 @@ def _earnings_check(profits: list[tuple[str, float]]) -> dict[str, Any]:
         status = "pass"
         detail = (
             f"Net profit rose from {num(start_profit)} Cr on {start_date} to {num(end_profit)} Cr on {end_date}. "
-            f"3-year CAGR {pct(growth)}. Profit rose in {ups} of the last 3 years. "
-            f"Rule: CAGR at least {pct(GROWTH_MIN, 0)} and increases in at least 2 of 3 years."
+            f"CAGR {pct(growth)} over {span_years:.2f} years across 3 consecutive annual steps. "
+            f"Profit rose in {ups} of those 3 years. "
+            f"Rule: CAGR at least {pct(GROWTH_MIN, 0)} and increases in at least 2 of 3 years.{note}"
         )
     else:
         status = "fail"
         reasons = []
         if not cagr_ok:
-            reasons.append(f"3-year CAGR {pct(growth)} is below {pct(GROWTH_MIN, 0)}")
+            reasons.append(f"CAGR {pct(growth)} over {span_years:.2f} years is below {pct(GROWTH_MIN, 0)}")
         if not multi_year_ok:
-            reasons.append(f"profit rose in only {ups} of the last 3 years, so this is not several years of growth")
+            reasons.append(f"profit rose in only {ups} of the last 3 consecutive annual years, so this is not several years of growth")
         detail = (
             f"Net profit {num(start_profit)} Cr on {start_date} to {num(end_profit)} Cr on {end_date}. "
             + "; ".join(reasons)
             + "."
+            + note
         )
+    numbers["span_years"] = span_years
     return _check("Earnings growth", status, detail, numbers)
 
 
@@ -280,17 +335,25 @@ def _return_check(company: dict[str, Any], as_of: date, lender: bool) -> dict[st
 
     evaluations = []
     for label, items, source in candidates:
-        latest_date, latest = items[-1]
+        chain, notes = latest_annual_chain(items)
+        if not chain:
+            continue
+        latest_date, latest = chain[-1]
         decent = latest >= RETURN_MIN
         improving = False
-        improve_detail = "improving test needs 3 annual readings"
-        trail = items[-3:]
-        if len(items) >= 3:
-            a, b, c = items[-3][1], items[-2][1], items[-1][1]
+        improve_detail = "improving test needs 3 consecutive annual readings"
+        trail = chain[-3:]
+        if len(chain) >= 3:
+            a, b, c = chain[-3][1], chain[-2][1], chain[-1][1]
             improving = c > b > a
             improve_detail = (
-                f"{label} path {items[-3][0]} {num(a, 1)}%, {items[-2][0]} {num(b, 1)}%, "
+                f"{label} path {chain[-3][0]} {num(a, 1)}%, {chain[-2][0]} {num(b, 1)}%, "
                 f"{latest_date} {num(c, 1)}%"
+            )
+        elif notes or len(items) >= 3:
+            improve_detail = (
+                "improving test needs 3 consecutive annual readings; "
+                "a gap or a short stub was not treated as a year of improvement"
             )
         evaluations.append(
             {
@@ -303,6 +366,14 @@ def _return_check(company: dict[str, Any], as_of: date, lender: bool) -> dict[st
                 "improve_detail": improve_detail,
                 "trail": [{"date": d, "value": v} for d, v in trail],
             }
+        )
+
+    if not evaluations:
+        return _check(
+            "Return on equity or capital",
+            "missing",
+            "No annual return reading was left after short stubs were set aside. Not guessed.",
+            {"roe_source": roe_source},
         )
 
     passed = any(item["decent"] or item["improving"] for item in evaluations)
