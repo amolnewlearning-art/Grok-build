@@ -28,6 +28,15 @@ class JobResultTests(unittest.TestCase):
         response = self.client.get("/api/status/scan?job_id=job-two")
         self.assertEqual(response.status_code, 409)
 
+    def test_result_without_job_id_is_rejected(self):
+        response = self.client.get("/api/result/scan")
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.get_json()["status"], "missing_job_id")
+
+    def test_status_without_job_id_is_rejected_after_a_run(self):
+        response = self.client.get("/api/status/scan")
+        self.assertEqual(response.status_code, 400)
+
 
 if __name__ == "__main__":
     unittest.main()

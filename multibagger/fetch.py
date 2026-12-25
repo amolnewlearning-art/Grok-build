@@ -13,7 +13,7 @@ from typing import Any, Callable
 
 import requests
 
-from multibagger.parse import parse_company_page, series_has_value
+from multibagger.parse import parse_company_page
 
 ROOT = Path(__file__).resolve().parent.parent
 CACHE = ROOT / "data" / "cache"
@@ -140,7 +140,7 @@ def fetch_company(symbol: str, max_age_hours: float = 24 * 14) -> dict[str, Any]
         fetched = cached.get("fetched_at")
         if fetched:
             age_h = (datetime.now(timezone.utc) - datetime.fromisoformat(fetched)).total_seconds() / 3600
-            if age_h <= max_age_hours and cached.get("ok") and cached.get("parser_version") == 2:
+            if age_h <= max_age_hours and cached.get("ok") and cached.get("parser_version") == 3:
                 return cached
 
     record: dict[str, Any] = {
@@ -163,15 +163,9 @@ def fetch_company(symbol: str, max_age_hours: float = 24 * 14) -> dict[str, Any]
     parsed_stand = parse_company_page(standalone[0], "standalone") if standalone else None
     parsed = _choose_statements(parsed_cons, parsed_stand)
 
-    # Banks often publish NPA on the standalone page only.
-    if parsed_stand and (
-        series_has_value(parsed_stand["gross_npa"]) or series_has_value(parsed_stand["net_npa"])
-    ):
-        if not (series_has_value(parsed["gross_npa"]) or series_has_value(parsed["net_npa"])):
-            parsed["gross_npa"] = parsed_stand["gross_npa"]
-            parsed["net_npa"] = parsed_stand["net_npa"]
-            parsed["npa_basis"] = "standalone"
-            parsed["has_npa_row"] = True
+    # Banks often publish the current NPA series on the standalone page.
+    # Use that series when it is newer than the NPA on the chosen page.
+    _use_newer_npa(parsed, parsed_stand)
     if parsed_cons and parsed.get("crar_latest") is None and parsed_cons.get("crar_latest") is not None:
         parsed["crar_latest"] = parsed_cons["crar_latest"]
         parsed["crar_asof"] = parsed_cons.get("crar_asof")
@@ -181,10 +175,40 @@ def fetch_company(symbol: str, max_age_hours: float = 24 * 14) -> dict[str, Any]
 
     record.update(parsed)
     record["ok"] = True
-    record["parser_version"] = 2
+    record["parser_version"] = 3
     record["npa_basis"] = parsed.get("npa_basis") or parsed.get("basis")
     _write_json(path, record)
     return record
+
+
+def _latest_npa_date(parsed: dict[str, Any] | None) -> str:
+    if not parsed:
+        return ""
+    dates = []
+    for key in ("net_npa", "gross_npa"):
+        for period, value in (parsed.get(key) or {}).items():
+            if value is not None:
+                dates.append(period)
+    return max(dates) if dates else ""
+
+
+def _use_newer_npa(parsed: dict[str, Any], standalone: dict[str, Any] | None) -> None:
+    """Replace NPA when the standalone page has a newer reading.
+
+    A consolidated page can keep an old NPA series. That older series must not
+    hide a later standalone reading.
+    """
+    if not standalone:
+        return
+    standalone_latest = _latest_npa_date(standalone)
+    if not standalone_latest:
+        return
+    if standalone_latest <= _latest_npa_date(parsed):
+        return
+    parsed["gross_npa"] = standalone.get("gross_npa") or {}
+    parsed["net_npa"] = standalone.get("net_npa") or {}
+    parsed["npa_basis"] = "standalone"
+    parsed["has_npa_row"] = True
 
 
 def _latest_annual(parsed: dict[str, Any] | None) -> str:

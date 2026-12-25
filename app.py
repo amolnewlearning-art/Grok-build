@@ -78,9 +78,14 @@ def meta():
     )
 
 
-def _job_mismatch(kind: str, job: dict[str, Any]):
+def _job_mismatch(job: dict[str, Any]):
     requested = request.args.get("job_id")
-    if requested and job.get("job_id") and requested != job.get("job_id"):
+    current = job.get("job_id")
+    if not current:
+        return None
+    if not requested:
+        return jsonify({"error": "job_id is required to read this run.", "status": "missing_job_id"}), 400
+    if requested != current:
         return jsonify({"error": "This run was replaced by a newer one.", "status": "replaced"}), 409
     return None
 
@@ -91,7 +96,7 @@ def status(kind: str):
         return jsonify({"error": "Unknown job"}), 404
     with LOCK:
         payload = dict(STATE[kind])
-    mismatch = _job_mismatch(kind, payload)
+    mismatch = _job_mismatch(payload)
     if mismatch:
         return mismatch
     # Do not ship the full result on every poll.
@@ -105,7 +110,7 @@ def result(kind: str):
         return jsonify({"error": "Unknown job"}), 404
     with LOCK:
         job = dict(STATE[kind])
-    mismatch = _job_mismatch(kind, job)
+    mismatch = _job_mismatch(job)
     if mismatch:
         return mismatch
     if job["status"] != "done" or job["result"] is None:
