@@ -31,6 +31,7 @@ HEADERS = {
 
 NIFTY500_URL = "https://archives.nseindia.com/content/indices/ind_nifty500list.csv"
 NIFTY50_URL = "https://archives.nseindia.com/content/indices/ind_nifty50list.csv"
+LISTING_URL = "https://archives.nseindia.com/content/equities/EQUITY_L.csv"
 
 _LOCAL = threading.local()
 
@@ -71,6 +72,30 @@ def _get(url: str, timeout: int = 30, retries: int = 4) -> requests.Response:
             last_error = exc
             time.sleep(1.2 * (attempt + 1))
     raise RuntimeError(f"Could not download {url}: {last_error}")
+
+
+def load_listing_rows() -> list[dict[str, str]]:
+    """Download the NSE equity master. Do not invent listing dates from prices."""
+    from multibagger.listings import parse_listing_csv
+
+    _ensure_dirs()
+    cache_path = UNIVERSE_CACHE / "nse_listings.json"
+    try:
+        response = _get(LISTING_URL)
+        rows = parse_listing_csv(response.text)
+        if not rows:
+            raise RuntimeError("NSE listing file had no EQ rows with a listing date")
+        _write_json(cache_path, {"fetched_at": _now(), "source": LISTING_URL, "rows": rows})
+        return rows
+    except Exception as exc:
+        if cache_path.exists():
+            payload = json.loads(cache_path.read_text())
+            return payload["rows"]
+        raise RuntimeError(
+            "NSE listing file could not be downloaded, and no cached listing dates are available. "
+            "Listing dates were not guessed from prices. "
+            + str(exc)
+        ) from exc
 
 
 def load_universe(name: str) -> list[dict[str, str]]:

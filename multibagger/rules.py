@@ -33,18 +33,39 @@ def parse_iso(value: str) -> date:
     return datetime.strptime(value[:10], "%Y-%m-%d").date()
 
 
-def known_on(period_end: str, as_of: date, lag_days: int) -> bool:
-    return parse_iso(period_end) + timedelta(days=lag_days) <= as_of
+def public_on(period_end: str, lag_days: int, listing_date: date | None = None) -> date:
+    """Date a figure is treated as public.
+
+    The usual lag still applies. A period that ended before the NSE listing
+    date is not treated as public before that listing date, unless a checked
+    prospectus date is stored later. This build stores no prospectus dates.
+    """
+    published = parse_iso(period_end) + timedelta(days=lag_days)
+    if listing_date is not None and parse_iso(period_end) < listing_date and published < listing_date:
+        return listing_date
+    return published
+
+
+def known_on(
+    period_end: str,
+    as_of: date,
+    lag_days: int,
+    listing_date: date | None = None,
+) -> bool:
+    return public_on(period_end, lag_days, listing_date) <= as_of
 
 
 def known_series(
-    series: dict[str, float | None], as_of: date, lag_days: int
+    series: dict[str, float | None],
+    as_of: date,
+    lag_days: int,
+    listing_date: date | None = None,
 ) -> list[tuple[str, float]]:
     items = []
     for key, value in series.items():
         if value is None:
             continue
-        if known_on(key, as_of, lag_days):
+        if known_on(key, as_of, lag_days, listing_date):
             items.append((key, value))
     items.sort(key=lambda item: item[0])
     return items
@@ -158,6 +179,8 @@ def evaluate(
     as_of: date,
     price_info: dict[str, Any] | None,
     require_price: bool,
+    listing_date: date | None = None,
+    listing_context: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     checks: list[dict[str, Any]] = []
     clues: list[dict[str, Any]] = []
@@ -170,18 +193,19 @@ def evaluate(
                 company.get("error") or "Company page missing. Figures were not guessed.",
             )
         )
-        return _result(company, industry, as_of, checks, clues, False)
+        result = _result(company, industry, as_of, checks, clues, False)
+        return _attach_listing(result, listing_date, listing_context)
 
-    profits = known_series(company.get("net_profit") or {}, as_of, ANNUAL_LAG_DAYS)
+    profits = known_series(company.get("net_profit") or {}, as_of, ANNUAL_LAG_DAYS, listing_date)
     growth = _earnings_check(profits)
     checks.append(growth)
 
     lender = is_lender(company, industry)
-    returns = _return_check(company, as_of, lender)
+    returns = _return_check(company, as_of, lender, listing_date)
     checks.append(returns)
 
     if lender:
-        checks.append(_asset_quality_check(company, as_of))
+        checks.append(_asset_quality_check(company, as_of, listing_date))
         checks.append(_capital_check(company, as_of))
     else:
         checks.append(
@@ -195,8 +219,12 @@ def evaluate(
     price_check = _price_check(price_info, require_price)
     checks.append(price_check)
 
-    clues.append(_valuation_clue(company, as_of, price_info))
-    clues.append(_promoter_clue(company, as_of))
+    clues.append(_sales_clue(company, as_of, listing_date))
+    clues.append(_valuation_clue(company, as_of, price_info, listing_date))
+    clues.append(_promoter_clue(company, as_of, listing_date))
+    if listing_context is not None:
+        clues.append(_listing_price_clue(listing_context))
+        clues.append(_issue_price_clue(listing_context))
 
     passed = True
     for check in checks:
@@ -210,7 +238,8 @@ def evaluate(
             continue
         if check["status"] != "pass":
             passed = False
-    return _result(company, industry, as_of, checks, clues, passed)
+    result = _result(company, industry, as_of, checks, clues, passed)
+    return _attach_listing(result, listing_date, listing_context)
 
 
 def _earnings_check(profits: list[tuple[str, float]]) -> dict[str, Any]:
@@ -298,10 +327,15 @@ def _earnings_check(profits: list[tuple[str, float]]) -> dict[str, Any]:
     return _check("Earnings growth", status, detail, numbers)
 
 
-def _return_check(company: dict[str, Any], as_of: date, lender: bool) -> dict[str, Any]:
-    reported_roe = known_series(company.get("roe") or {}, as_of, ANNUAL_LAG_DAYS)
-    computed = known_series(computed_roe_series(company), as_of, ANNUAL_LAG_DAYS)
-    roce = known_series(company.get("roce") or {}, as_of, ANNUAL_LAG_DAYS)
+def _return_check(
+    company: dict[str, Any],
+    as_of: date,
+    lender: bool,
+    listing_date: date | None = None,
+) -> dict[str, Any]:
+    reported_roe = known_series(company.get("roe") or {}, as_of, ANNUAL_LAG_DAYS, listing_date)
+    computed = known_series(computed_roe_series(company), as_of, ANNUAL_LAG_DAYS, listing_date)
+    roce = known_series(company.get("roce") or {}, as_of, ANNUAL_LAG_DAYS, listing_date)
 
     if reported_roe:
         roe_items = reported_roe
@@ -396,9 +430,11 @@ def _return_check(company: dict[str, Any], as_of: date, lender: bool) -> dict[st
     return _check("Return on equity or capital", status, detail, {"returns": evaluations})
 
 
-def _asset_quality_check(company: dict[str, Any], as_of: date) -> dict[str, Any]:
-    net = known_series(company.get("net_npa") or {}, as_of, QUARTER_LAG_DAYS)
-    gross = known_series(company.get("gross_npa") or {}, as_of, QUARTER_LAG_DAYS)
+def _asset_quality_check(
+    company: dict[str, Any], as_of: date, listing_date: date | None = None
+) -> dict[str, Any]:
+    net = known_series(company.get("net_npa") or {}, as_of, QUARTER_LAG_DAYS, listing_date)
+    gross = known_series(company.get("gross_npa") or {}, as_of, QUARTER_LAG_DAYS, listing_date)
     if not net and not gross:
         return _check(
             "Lender asset quality",
@@ -517,7 +553,112 @@ def _price_check(price_info: dict[str, Any] | None, require_price: bool) -> dict
     return _check("Price vs Nifty", status, detail, price_info)
 
 
-def _valuation_clue(company: dict[str, Any], as_of: date, price_info: dict[str, Any] | None) -> dict[str, Any]:
+def _sales_clue(
+    company: dict[str, Any], as_of: date, listing_date: date | None = None
+) -> dict[str, Any]:
+    sales = known_series(company.get("sales") or {}, as_of, ANNUAL_LAG_DAYS, listing_date)
+    if not sales:
+        sales = known_series(company.get("revenue") or {}, as_of, ANNUAL_LAG_DAYS, listing_date)
+    chain, notes = latest_annual_chain(sales)
+    note = (" " + " ".join(notes)) if notes else ""
+    need = GROWTH_YEARS + 1
+    if len(chain) < need:
+        return _check(
+            "Sales growth clue",
+            "clue",
+            (
+                f"Sales growth needs {need} consecutive annual figures known by the as-of date. "
+                f"Found {len(chain)}. Not guessed. Sales growth is a clue only.{note}"
+            ),
+            {"years_found": len(chain)},
+        )
+    window = chain[-need:]
+    start_date, start_sales = window[0]
+    end_date, end_sales = window[-1]
+    span_years = _gap_days(start_date, end_date) / 365.25
+    growth = cagr(start_sales, end_sales, span_years)
+    if growth is None:
+        return _check(
+            "Sales growth clue",
+            "clue",
+            (
+                f"Sales CAGR cannot be computed because starting or ending sales is not positive. "
+                f"{start_date}: {num(start_sales)} Cr; {end_date}: {num(end_sales)} Cr. Clue only.{note}"
+            ),
+        )
+    return _check(
+        "Sales growth clue",
+        "clue",
+        (
+            f"Sales rose from {num(start_sales)} Cr on {start_date} to {num(end_sales)} Cr on {end_date}. "
+            f"CAGR {pct(growth)} over {span_years:.2f} years. Shown beside profit growth. Not a gate.{note}"
+        ),
+        {"cagr": growth, "window": [{"date": d, "sales_cr": v} for d, v in window]},
+    )
+
+
+def _listing_price_clue(context: dict[str, Any]) -> dict[str, Any]:
+    if not context.get("ok"):
+        return _check(
+            "Price since NSE listing",
+            "clue",
+            (context.get("error") or "Listing price path missing.") + " Not guessed. Not a gate.",
+            context,
+        )
+    stock = context.get("stock_return")
+    nifty = context.get("nifty_return")
+    drawdown = context.get("drawdown")
+    detail = (
+        f"First available close {num(context.get('first_close'), 2)} on {context.get('first_close_date')}. "
+        f"Latest close {num(context.get('latest_close'), 2)} on {context.get('latest_close_date')}. "
+        f"Return since that first close: {pct(stock) if stock is not None else 'missing'}. "
+    )
+    if nifty is None:
+        detail += "Nifty return over the same dates is missing. "
+    else:
+        detail += f"Nifty return over the same dates: {pct(nifty)}. "
+    if drawdown is None:
+        detail += "Largest fall since the first close is missing. "
+    else:
+        detail += f"Largest close-to-close fall since the first close: {pct(drawdown)}. "
+    detail += "This price path is context only. It does not pass or fail the stock."
+    return _check("Price since NSE listing", "clue", detail, context)
+
+
+def _issue_price_clue(context: dict[str, Any]) -> dict[str, Any]:
+    issue = context.get("issue_price")
+    if issue is None:
+        return _check(
+            "Issue price clue",
+            "clue",
+            "Issue price missing. It is stored only when a filing or prospectus states it. Not guessed. Not a gate.",
+        )
+    latest = context.get("latest_close")
+    if latest is None or issue <= 0:
+        return _check(
+            "Issue price clue",
+            "clue",
+            f"Issue price {num(issue, 2)} is stored, but the latest close is missing, so price versus issue price was not computed.",
+            {"issue_price": issue},
+        )
+    change = latest / issue - 1.0
+    return _check(
+        "Issue price clue",
+        "clue",
+        (
+            f"Latest close {num(latest, 2)} versus issue price {num(issue, 2)}: {pct(change)}. "
+            "Shown as a clue only. Not a gate."
+        ),
+        {"issue_price": issue, "latest_close": latest, "change": change},
+    )
+
+
+def _valuation_clue(
+    company: dict[str, Any],
+    as_of: date,
+    price_info: dict[str, Any] | None,
+    listing_date: date | None = None,
+) -> dict[str, Any]:
     # Live pages show a current P/E. On a past date, rebuild trailing P/E from
     # the as-of close and the latest EPS then known. Do not use today's P/E.
     today = date.today()
@@ -531,7 +672,7 @@ def _valuation_clue(company: dict[str, Any], as_of: date, price_info: dict[str, 
             f"Stock P/E {num(pe, 1)} from the source page. A low multiple is not required, and a high multiple is not a fail.",
             {"pe": pe, "source": "screener"},
         )
-    eps_items = known_series(company.get("eps") or {}, as_of, ANNUAL_LAG_DAYS)
+    eps_items = known_series(company.get("eps") or {}, as_of, ANNUAL_LAG_DAYS, listing_date)
     price = None if not price_info else price_info.get("end_price")
     if not eps_items or price is None:
         return _check(
@@ -556,9 +697,11 @@ def _valuation_clue(company: dict[str, Any], as_of: date, price_info: dict[str, 
     )
 
 
-def _promoter_clue(company: dict[str, Any], as_of: date) -> dict[str, Any]:
-    quarterly = known_series(company.get("promoters_quarterly") or {}, as_of, QUARTER_LAG_DAYS)
-    annual = known_series(company.get("promoters_annual") or {}, as_of, ANNUAL_LAG_DAYS)
+def _promoter_clue(
+    company: dict[str, Any], as_of: date, listing_date: date | None = None
+) -> dict[str, Any]:
+    quarterly = known_series(company.get("promoters_quarterly") or {}, as_of, QUARTER_LAG_DAYS, listing_date)
+    annual = known_series(company.get("promoters_annual") or {}, as_of, ANNUAL_LAG_DAYS, listing_date)
     item = latest_known(quarterly) or latest_known(annual)
     if item is None:
         return _check(
@@ -588,3 +731,16 @@ def _result(company, industry, as_of, checks, clues, passed) -> dict[str, Any]:
         "basis": company.get("basis"),
         "statement_note": company.get("statement_note"),
     }
+
+
+def _attach_listing(
+    result: dict[str, Any],
+    listing_date: date | None,
+    listing_context: dict[str, Any] | None,
+) -> dict[str, Any]:
+    if listing_date is not None:
+        result["nse_listing_date"] = listing_date.isoformat()
+        result["listing_age_days"] = (parse_iso(result["as_of"]) - listing_date).days
+    if listing_context is not None:
+        result["listing_context"] = listing_context
+    return result

@@ -84,6 +84,7 @@ tr.stock:hover { background: #f3f8fc; }
   background: rgba(16, 24, 32, 0.45);
   display: flex; justify-content: flex-end;
 }
+[hidden] { display: none !important; }
 .detail[hidden] { display: none; }
 .detail-card {
   width: min(560px, 100%);

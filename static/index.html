@@ -22,9 +22,17 @@
   <section id="scanner" class="panel">
     <form id="scan-form" class="controls">
       <label>Universe
-        <select name="universe">
+        <select name="universe" id="scan-universe">
           <option value="nifty500" selected>Nifty 500</option>
           <option value="nifty50">Nifty 50</option>
+          <option value="recent">Recent NSE listings</option>
+        </select>
+      </label>
+      <label id="scan-listing-window">Listing window
+        <select name="listing_years" id="scan-listing-years">
+          <option value="5" selected>Listed in the last 5 years</option>
+          <option value="3">Listed in the last 3 years</option>
+          <option value="1">Listed in the last 1 year</option>
         </select>
       </label>
       <label>As of
@@ -36,7 +44,7 @@
       </label>
       <button type="submit">Run scan</button>
     </form>
-    <p class="hint">Leave the date blank to use today. The first run downloads public pages and can take several minutes. Later runs use the local cache.</p>
+    <p class="hint">Leave the date blank to use today. The listing window is used only for recent NSE listings. That scan downloads many public pages and can take a long time. Later runs use the local cache. A watch row is not a buy call.</p>
     <div id="scan-status" class="status">No scan yet. Run a scan to see pass and fail reasons.</div>
     <div id="scan-summary" class="summary" hidden></div>
     <div class="toolbar" id="scan-toolbar" hidden>
@@ -60,6 +68,14 @@
         <select name="universe">
           <option value="nifty50" selected>Nifty 50</option>
           <option value="nifty500">Nifty 500</option>
+          <option value="recent">Recent NSE listings</option>
+        </select>
+      </label>
+      <label id="bt-listing-window">Listing window
+        <select name="listing_years" id="bt-listing-years">
+          <option value="5" selected>Listed in the last 5 years</option>
+          <option value="3">Listed in the last 3 years</option>
+          <option value="1">Listed in the last 1 year</option>
         </select>
       </label>
       <label>As of
@@ -78,7 +94,7 @@
       </label>
       <button type="submit">Run backtest</button>
     </form>
-    <p class="hint">The backtest applies the same rules using only figures that would have been public by the as-of date, then shows the price change after that date.</p>
+    <p class="hint">The backtest applies the same rules using only figures that would have been public by the as-of date, then shows the price change after that date. For recent listings, a name is included only if its NSE listing date is on or before the as-of date and inside the listing window. Price since listing does not decide the pass.</p>
     <div id="bt-status" class="status">No backtest yet.</div>
     <div id="bt-limits" class="limits" hidden></div>
     <div id="bt-summary" class="summary" hidden></div>
