@@ -28,7 +28,7 @@ The first Nifty 500 scan downloads public pages and can take several minutes. La
 ## Data coverage
 
 - Universe: current Nifty 500 from the NSE index list, or Nifty 50. This is not every NSE stock.
-- Fundamentals: public Screener company pages (`screener.in`). Consolidated and standalone pages are both read. The page whose latest annual profit year is newer is used, because some consolidated pages stop years ago. Bank NPA is taken from the standalone page when the chosen page leaves those cells blank.
+- Fundamentals: public Screener company pages (`screener.in`). Consolidated and standalone pages are both read. The page whose latest annual profit year is newer is used, because some consolidated pages stop years ago. Bank NPA is taken from the standalone page when that page has a newer NPA reading than the chosen page.
 - Prices and the Nifty 50: Yahoo Finance daily closes, adjusted where Yahoo provides an adjusted close. If the NSE Yahoo symbol is missing, the BSE Yahoo symbol is tried and named in the price source.
 - Annual figures are treated as public 75 days after the fiscal year end. Quarterly NPA and shareholding are treated as public 45 days after the period end.
 - Public quarterly NPA history on these pages is short (about 13 quarters). Older backtest dates often cannot test lender asset quality. Those cases are marked missing, not filled in.
