@@ -1,7 +1,7 @@
 import unittest
 from datetime import date
 
-from multibagger.rules import evaluate
+from multibagger.rules import computed_roe_series, evaluate
 
 
 def company(**overrides):
@@ -129,6 +129,71 @@ class RuleTests(unittest.TestCase):
         self.assertTrue(row["passed"])
         price_check = next(c for c in row["checks"] if c["name"] == "Price vs Nifty")
         self.assertEqual(price_check["status"], "fail")
+
+    def test_missing_years_are_not_a_three_year_cagr(self):
+        row = evaluate(
+            company(
+                net_profit={
+                    "2021-03-31": 29,
+                    "2024-03-31": 40,
+                    "2025-03-31": 41,
+                    "2026-03-31": 108,
+                },
+                roce={
+                    "2024-03-31": 18,
+                    "2025-03-31": 19,
+                    "2026-03-31": 20,
+                },
+            ),
+            "Capital Goods",
+            date(2026, 7, 1),
+            None,
+            False,
+        )
+        growth = next(c for c in row["checks"] if c["name"] == "Earnings growth")
+        self.assertEqual(growth["status"], "missing")
+        self.assertIn("Not guessed", growth["detail"])
+        self.assertNotIn("55.0%", growth["detail"])
+        self.assertFalse(row["passed"])
+
+    def test_short_stub_is_not_an_annual_year(self):
+        row = evaluate(
+            company(
+                net_profit={
+                    "2022-09-30": 100,
+                    "2023-09-30": 120,
+                    "2024-09-30": 145,
+                    "2025-09-30": 180,
+                    "2026-03-31": 200,
+                },
+                roce={
+                    "2023-09-30": 18,
+                    "2024-09-30": 19,
+                    "2025-09-30": 20,
+                },
+            ),
+            "Capital Goods",
+            date(2026, 7, 1),
+            None,
+            False,
+        )
+        growth = next(c for c in row["checks"] if c["name"] == "Earnings growth")
+        window = [item["date"] for item in growth["numbers"]["window"]]
+        self.assertEqual(growth["status"], "pass")
+        self.assertEqual(window[-1], "2025-09-30")
+        self.assertNotIn("2026-03-31", window)
+        self.assertIn("not treated as a full annual year", growth["detail"])
+
+    def test_computed_roe_does_not_average_across_a_missing_year(self):
+        series = computed_roe_series(
+            {
+                "net_profit": {"2021-03-31": 50, "2024-03-31": 80},
+                "equity_capital": {"2021-03-31": 10, "2024-03-31": 10},
+                "reserves": {"2021-03-31": 90, "2024-03-31": 190},
+            }
+        )
+        # Ending equity is 200, so ROE is 40%. Averaging across the gap would give about 53.3%.
+        self.assertAlmostEqual(series["2024-03-31"], 40.0)
 
     def test_required_price_can_fail_stock(self):
         price = {

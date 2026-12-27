@@ -4,7 +4,7 @@ Research tool for Amol V. **Not investment advice.** A screen pass is not a reco
 
 The rules follow the project note on past Indian multibaggers:
 
-- Several years of earnings growth, not one year. The screen uses a 3-year annual net-profit CAGR of at least 15%, and profit up in at least 2 of those 3 years. The 15% growth and 15% return cutoffs come from the HDFC Securities decade study cited in the note.
+- Several years of earnings growth, not one year. The screen uses a net-profit CAGR of at least 15% across 3 consecutive annual years, and profit up in at least 2 of those 3 years. A missing year is not treated as one year of growth. The 15% growth and 15% return cutoffs come from the HDFC Securities decade study cited in the note.
 - Return on equity, or return on capital for non-lenders, that is at least 15% or clearly improving for two consecutive years.
 - For lenders, bad-loan ratios, and capital adequacy when the page shows it. Debt-to-equity is not used as a lender gate.
 - Valuation and promoter holding are shown as clues only.

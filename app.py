@@ -19,8 +19,8 @@ app.config["WTF_CSRF_TIME_LIMIT"] = None
 csrf = CSRFProtect(app)
 
 STATE: dict[str, Any] = {
-    "scan": {"status": "idle", "progress": None, "result": None, "error": None},
-    "backtest": {"status": "idle", "progress": None, "result": None, "error": None},
+    "scan": {"status": "idle", "job_id": None, "progress": None, "result": None, "error": None},
+    "backtest": {"status": "idle", "job_id": None, "progress": None, "result": None, "error": None},
 }
 LOCK = threading.Lock()
 
@@ -62,8 +62,8 @@ def meta():
                 "A pass is not a recommendation to buy, and a past backtest does not predict future multibaggers."
             ),
             "rules": [
-                "Earnings: annual net profit CAGR over 3 years at least 15%, and profit up in at least 2 of those 3 years. One strong year is not enough.",
-                "Returns: latest ROE or, for non-lenders, ROCE at least 15%, or that return rising in each of the last two years.",
+                "Earnings: annual net profit CAGR over 3 consecutive annual years at least 15%, and profit up in at least 2 of those 3 years. One strong year is not enough. A missing year is not treated as one year of growth.",
+                "Returns: latest ROE or, for non-lenders, ROCE at least 15%, or that return rising in each of the last two consecutive annual years.",
                 "Lenders: net NPA at or below 2% when reported (gross NPA at or below 3% only if net NPA is missing). CRAR at least 12% when the page shows it.",
                 "Valuation and promoter holding are clues only. They do not pass or fail a stock.",
                 "Price versus the Nifty over 3 years is shown. It is a gate only if you turn the optional price check on. A calm chart is not required.",
@@ -78,12 +78,22 @@ def meta():
     )
 
 
+def _job_mismatch(kind: str, job: dict[str, Any]):
+    requested = request.args.get("job_id")
+    if requested and job.get("job_id") and requested != job.get("job_id"):
+        return jsonify({"error": "This run was replaced by a newer one.", "status": "replaced"}), 409
+    return None
+
+
 @app.get("/api/status/<kind>")
 def status(kind: str):
     if kind not in STATE:
         return jsonify({"error": "Unknown job"}), 404
     with LOCK:
         payload = dict(STATE[kind])
+    mismatch = _job_mismatch(kind, payload)
+    if mismatch:
+        return mismatch
     # Do not ship the full result on every poll.
     payload.pop("result", None)
     return jsonify(payload)
@@ -95,6 +105,9 @@ def result(kind: str):
         return jsonify({"error": "Unknown job"}), 404
     with LOCK:
         job = dict(STATE[kind])
+    mismatch = _job_mismatch(kind, job)
+    if mismatch:
+        return mismatch
     if job["status"] != "done" or job["result"] is None:
         return jsonify({"error": "No finished result", "status": job["status"]}), 409
     return jsonify(job["result"])
@@ -104,17 +117,30 @@ def _start(kind: str, target) -> tuple[Any, int]:
     with LOCK:
         if STATE[kind]["status"] == "running":
             return jsonify({"error": f"{kind} already running"}), 409
-        STATE[kind] = {"status": "running", "progress": None, "result": None, "error": None}
+        job_id = secrets.token_hex(8)
+        STATE[kind] = {
+            "status": "running",
+            "job_id": job_id,
+            "progress": None,
+            "result": None,
+            "error": None,
+        }
 
     def worker():
         try:
             output = target()
-            _set(kind, status="done", result=output, progress=None)
+            with LOCK:
+                if STATE[kind].get("job_id") != job_id:
+                    return
+                STATE[kind].update(status="done", result=output, progress=None)
         except Exception as exc:
-            _set(kind, status="error", error=str(exc), progress=None)
+            with LOCK:
+                if STATE[kind].get("job_id") != job_id:
+                    return
+                STATE[kind].update(status="error", error=str(exc), progress=None)
 
     threading.Thread(target=worker, daemon=True).start()
-    return jsonify({"status": "running"}), 202
+    return jsonify({"status": "running", "job_id": job_id}), 202
 
 
 @app.post("/api/scan")

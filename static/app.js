@@ -42,10 +42,15 @@ async function postJson(url, body) {
   return res;
 }
 
-async function poll(kind, statusId) {
+async function poll(kind, statusId, jobId) {
+  const query = "?job_id=" + encodeURIComponent(jobId);
   while (true) {
-    const res = await fetch("/api/status/" + kind);
+    const res = await fetch("/api/status/" + kind + query);
     const job = await res.json();
+    if (!res.ok) {
+      showStatus(statusId, job.error || "This run could not be followed.");
+      return null;
+    }
     if (job.status === "running") {
       const p = job.progress;
       showStatus(
@@ -60,8 +65,13 @@ async function poll(kind, statusId) {
       return null;
     }
     if (job.status === "done") {
-      const result = await fetch("/api/result/" + kind);
-      return result.json();
+      const result = await fetch("/api/result/" + kind + query);
+      const payload = await result.json();
+      if (!result.ok) {
+        showStatus(statusId, payload.error || "The finished result could not be read.");
+        return null;
+      }
+      return payload;
     }
     showStatus(statusId, "No result yet.");
     return null;
@@ -219,7 +229,8 @@ document.getElementById("scan-form").addEventListener("submit", async (event) =>
     showStatus("scan-status", err.error || "Scan could not start");
     return;
   }
-  const result = await poll("scan", "scan-status");
+  const started = await res.json();
+  const result = await poll("scan", "scan-status", started.job_id);
   if (!result) return;
   scanState.rows = result.rows || [];
   document.getElementById("scan-toolbar").hidden = false;
@@ -247,7 +258,8 @@ document.getElementById("bt-form").addEventListener("submit", async (event) => {
     showStatus("bt-status", err.error || "Backtest could not start");
     return;
   }
-  const result = await poll("backtest", "bt-status");
+  const started = await res.json();
+  const result = await poll("backtest", "bt-status", started.job_id);
   if (!result) return;
   btState.picks = result.picks || [];
   showStatus("bt-status", "Backtest finished.");
